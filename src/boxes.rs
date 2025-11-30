@@ -1307,7 +1307,7 @@ impl FullBox for HdlrBox {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[allow(missing_docs)]
 pub struct MinfBox {
-    pub smhd_or_vmhd_box: Either<SmhdBox, VmhdBox>,
+    pub smhd_or_vmhd_box: Option<Either<SmhdBox, VmhdBox>>,
     pub dinf_box: DinfBox,
     pub stbl_box: StblBox,
     pub unknown_boxes: Vec<UnknownBox>,
@@ -1322,9 +1322,11 @@ impl Encode for MinfBox {
     fn encode(&self, buf: &mut [u8]) -> Result<usize> {
         let header = BoxHeader::new_variable_size(Self::TYPE);
         let mut offset = header.encode(buf)?;
-        match &self.smhd_or_vmhd_box {
-            Either::A(b) => offset += b.encode(&mut buf[offset..])?,
-            Either::B(b) => offset += b.encode(&mut buf[offset..])?,
+        if let Some(smhd_or_vmhd) = &self.smhd_or_vmhd_box {
+            match smhd_or_vmhd {
+                Either::A(b) => offset += b.encode(&mut buf[offset..])?,
+                Either::B(b) => offset += b.encode(&mut buf[offset..])?,
+            }
         }
         offset += self.dinf_box.encode(&mut buf[offset..])?;
         offset += self.stbl_box.encode(&mut buf[offset..])?;
@@ -1374,7 +1376,7 @@ impl Decode for MinfBox {
                 smhd_or_vmhd_box: {
                     let smhd = smhd_box.map(Either::A);
                     let vmhd = vmhd_box.map(Either::B);
-                    check_mandatory_box(smhd.or(vmhd), "smhd' or 'vmhd", "box")?
+                    smhd.or(vmhd)
                 },
                 dinf_box: check_mandatory_box(dinf_box, "dinf", "minf")?,
                 stbl_box: check_mandatory_box(stbl_box, "stbl", "minf")?,
@@ -1393,7 +1395,7 @@ impl BaseBox for MinfBox {
     fn children<'a>(&'a self) -> Box<dyn 'a + Iterator<Item = &'a dyn BaseBox>> {
         Box::new(
             core::iter::empty()
-                .chain(core::iter::once(&self.smhd_or_vmhd_box).map(as_box_object))
+                .chain(self.smhd_or_vmhd_box.iter().map(as_box_object))
                 .chain(core::iter::once(&self.dinf_box).map(as_box_object))
                 .chain(core::iter::once(&self.stbl_box).map(as_box_object))
                 .chain(self.unknown_boxes.iter().map(as_box_object)),
@@ -1500,7 +1502,7 @@ impl Decode for VmhdBox {
 
         let mut offset = 0;
         let full_header = FullBoxHeader::decode_at(payload, &mut offset)?;
-        if full_header.flags.get() != 1 {
+        if full_header.flags.get() != 0 && full_header.flags.get() != 1 {
             return Err(Error::invalid_data(format!(
                 "Unexpected FullBox header flags of 'vmhd' box: {}",
                 full_header.flags.get()
